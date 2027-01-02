@@ -4,6 +4,7 @@ get_shows:
       selector:
         select:
           multiple: true
+          custom_value: true
           options:
             - wwe
             - aew

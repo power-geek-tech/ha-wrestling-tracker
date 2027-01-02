@@ -24,7 +24,9 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Register known logos without waiting for an upcoming show."""
-    promotions = entry.runtime_data.promotions
+    # Built-in promotions only: no artwork is fetched or copied for catalog
+    # and custom promotions (their card shows a text logo).
+    promotions = entry.runtime_data.builtin_promotions
     async_add_entities(
         [WrestlingLogo(hass, entry, BY_KEY[key]) for key in promotions]
         + [

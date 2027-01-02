@@ -9,7 +9,9 @@ globalThis.window = {};
 // Node has a read-only global navigator (language "en-US"): fine as the fallback.
 console.info = () => {};
 
-const { collectShows, countdown, dayLabel, renderTile, renderWrestlerProfile, timeLabel } = await import(
+const {
+  attributionText, collectShows, countdown, dayLabel, promotionOptions, renderTile, renderWrestlerProfile, timeLabel,
+} = await import(
   "../../custom_components/wrestling_events/www/wrestling-events-card.js"
 );
 
@@ -263,4 +265,81 @@ test("show logo on the tile, promotion badge beside its name; fallback to the pr
     const out = renderTile(show({ promotion_logo: badge, show_logo: bad }), hass(), {}, NOW);
     assert.ok(!out.includes("Special:FilePath"), bad);
   }
+});
+
+const indie = (extra = {}) => show({
+  id: "manual:c4_ca:abc", promotion: "c4_ca", promotion_name: "C*4 Wrestling", name: "No Time To Die",
+  kind: "special", source_provider: "manual", url: null, source_url: null,
+  start: "2027-01-23T00:30:00+00:00", date: "2027-01-22", venue_date: "2027-01-22", time_confirmed: true,
+  venue: "Saint Brigid's Centre", city: "Ottawa, Ontario", country: "Canada",
+  venue_timezone: "America/Toronto", ...extra,
+});
+
+test("independent shows show the bell time, an Event chip and no invented broadcast", () => {
+  const html = renderTile(indie(), hass(), {}, new Date("2027-01-01T17:00:00Z"));
+  const headline = html.split('<details class="attendance"')[0];
+  assert.match(headline, /07:30 PM <small>bell/);
+  assert.match(headline, /chip">Event</);
+  assert.doesNotMatch(headline, /Major event|broadcast|BROADCAST TBA|Airs/);
+  assert.doesNotMatch(html, /thesportsdb/i);
+  const untimed = renderTile(indie({ start: null, time_confirmed: false }), hass(), {}, NOW);
+  assert.match(untimed, /TIME TBA/);
+  assert.doesNotMatch(untimed, /BROADCAST TBA/);
+});
+
+test("independent attendance: venue time in another zone, doors, event page, no tap to non-TheSportsDB", () => {
+  const tokyo = indie({
+    name: "Mystery in Tokyo", start: "2027-01-07T10:00:00+00:00", date: "2027-01-07",
+    venue_timezone: "Asia/Tokyo", doors_time: "2027-01-07T09:00:00+00:00",
+    source_url: "https://example.com/events/tokyo", ticket_url: "https://tickets.example.com/t",
+  });
+  const html = renderTile(tokyo, hass(), { tap_action: "source" }, NOW);
+  assert.match(html, /Venue time · 07:00 PM · Asia\/Tokyo/);
+  assert.match(html, /Doors · 04:00 AM/);
+  assert.match(html, /href="https:\/\/example\.com\/events\/tokyo"[^>]*>Event page/);
+  assert.match(html, />Tickets</);
+  assert.ok(!html.includes("data-url"));
+  const cancelled = renderTile({ ...tokyo, event_status: "cancelled" }, hass(), {}, NOW);
+  assert.match(cancelled, /chip">Cancelled/);
+  assert.doesNotMatch(cancelled, /Tickets|Venue time|Doors|07:00 PM/);
+});
+
+test("the footer names every source; legacy cards keep Data: TheSportsDB", () => {
+  assert.equal(attributionText([show()], false), "Data: TheSportsDB");
+  assert.equal(attributionText([], false), "Data: TheSportsDB");
+  assert.equal(attributionText([show({ source_provider: "thesportsdb" })], true), "Data: TheSportsDB · not updated recently");
+  assert.equal(
+    attributionText([show(), indie(), indie({ source_provider: "json_feed" })], false),
+    "Data: TheSportsDB · Entered manually · Event feed",
+  );
+  assert.equal(attributionText([indie({ source_provider: "future_thing" })], false), "Data: Custom source");
+});
+
+test("the editor offers followed custom promotions by name", () => {
+  const states = {
+    "sensor.a": sensor("sensor.a", "all", []),
+    "sensor.b": { ...sensor("sensor.b", "c4_ca", []), attributes: { ...sensor("sensor.b", "c4_ca", []).attributes, promotion_name: "C*4 Wrestling" } },
+  };
+  collectShows(hass(states), {});
+  const options = promotionOptions();
+  assert.ok(options.some((o) => o.value === "wwe"));
+  assert.deepEqual(options.find((o) => o.value === "c4_ca"), { value: "c4_ca", label: "C*4 Wrestling" });
+  assert.ok(!options.some((o) => o.value === "all"));
+});
+
+test("the logo square fits long custom names; short built-in names stay as they were", async () => {
+  const { monogram } = await import("../../custom_components/wrestling_events/www/wrestling-events-card.js");
+  assert.equal(monogram("WWE"), "WWE");
+  assert.equal(monogram("NJPW"), "NJPW");
+  assert.equal(monogram("Example Indie Wrestling"), "EIW");
+  assert.equal(monogram("C*4 Wrestling"), "CW");
+  assert.equal(monogram("Évolution Lutte Québec"), "ÉLQ");
+  assert.equal(monogram(""), "");
+  const html = renderTile(indie({ promotion_name: "Example Indie Wrestling" }), hass(), {}, NOW);
+  assert.match(html, /title="Example Indie Wrestling">EIW</);
+});
+
+test("built-in promotions keep their full name in the logo fallback", () => {
+  const html = renderTile(show({ promotion: "stardom", promotion_name: "Stardom" }), hass(), {}, NOW);
+  assert.match(html, /title="Stardom">Stardom</);
 });

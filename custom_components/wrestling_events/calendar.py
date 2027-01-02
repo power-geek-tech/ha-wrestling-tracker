@@ -10,9 +10,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .coordinator import WrestlingConfigEntry, WrestlingEventsCoordinator
-from .entity import SCOPE_ALL, WrestlingEntity
+from .entity import SCOPE_ALL, WrestlingEntity, add_scoped_entities
 from .models import Show, calendar_description, sort_key
-from .promotions import promotion_by_key
 
 PARALLEL_UPDATES = 0
 
@@ -24,11 +23,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up the calendars."""
     coordinator = entry.runtime_data
-    async_add_entities(
-        [
-            WrestlingCalendar(coordinator, SCOPE_ALL),
-            *(WrestlingCalendar(coordinator, key) for key in coordinator.promotions),
-        ]
+    add_scoped_entities(
+        coordinator, async_add_entities, lambda scope: [WrestlingCalendar(coordinator, scope)]
     )
 
 
@@ -44,7 +40,7 @@ class WrestlingCalendar(WrestlingEntity, CalendarEntity):
             self._attr_entity_registry_enabled_default = False
 
     def _event(self, show: Show) -> CalendarEvent:
-        promotion = promotion_by_key(show.promotion)
+        promotion = self.coordinator.promotion(show.promotion)
         summary = f"{promotion.name if promotion else show.promotion} – {show.name}"
         if show.start is not None:
             start: datetime | object = show.start.astimezone(self.tz)
@@ -60,7 +56,10 @@ class WrestlingCalendar(WrestlingEntity, CalendarEntity):
                 show, show_results=self.coordinator.show_results, tz=self.tz
             ),
             location=show.location,
-            uid=f"{show.id}@thesportsdb.com",
+            # TheSportsDB UIDs are unchanged; other sources use their namespaced id.
+            uid=f"{show.id}@thesportsdb.com"
+            if show.is_sportsdb
+            else f"{show.id}@wrestling-tracker",
         )
 
     @property

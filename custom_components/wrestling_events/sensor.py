@@ -13,8 +13,8 @@ from homeassistant.util import dt as dt_util
 
 from .const import CONF_MAX_LISTED, DEFAULT_MAX_LISTED, STATUSES
 from .coordinator import WrestlingConfigEntry, WrestlingEventsCoordinator
-from .entity import SCOPE_ALL, WrestlingEntity
-from .models import Show, show_payload
+from .entity import SCOPE_ALL, WrestlingEntity, add_scoped_entities
+from .models import Show
 
 PARALLEL_UPDATES = 0
 
@@ -29,16 +29,19 @@ async def async_setup_entry(
 ) -> None:
     """Set up the sensors."""
     coordinator = entry.runtime_data
-    entities: list[SensorEntity] = [WrestlingStatusSensor(coordinator)]
-    for scope in [SCOPE_ALL, *coordinator.promotions]:
-        entities += [
+    async_add_entities([WrestlingStatusSensor(coordinator)])
+
+    def scope_entities(scope: str) -> list[SensorEntity]:
+        entities: list[SensorEntity] = [
             NextShowSensor(coordinator, scope),
             NextShowStartSensor(coordinator, scope),
             UpcomingShowsSensor(coordinator, scope),
         ]
         if coordinator.viewing and coordinator.viewing.country != "off":
             entities.append(NextBroadcastSensor(coordinator, scope))
-    async_add_entities(entities)
+        return entities
+
+    add_scoped_entities(coordinator, async_add_entities, scope_entities)
 
 
 class NextShowSensor(WrestlingEntity, SensorEntity):
@@ -63,11 +66,7 @@ class NextShowSensor(WrestlingEntity, SensorEntity):
         now = dt_util.utcnow()
         shows = self.upcoming_shows(now)
         attrs = self.contract_attributes("next_show")
-        attrs["show"] = (
-            show_payload(shows[0], tz=self.tz, now=now, show_results=self.coordinator.show_results)
-            if shows
-            else None
-        )
+        attrs["show"] = self.payload(shows[0], now) if shows else None
         return attrs
 
 
@@ -177,18 +176,13 @@ class UpcomingShowsSensor(WrestlingEntity, SensorEntity):
         limit = int(self.coordinator.options.get(CONF_MAX_LISTED, DEFAULT_MAX_LISTED))
         shows = self.upcoming_shows(now, include_broadcast=True)
         attrs = self.contract_attributes("upcoming_shows")
-        attrs["shows"] = [
-            show_payload(show, tz=self.tz, now=now, show_results=self.coordinator.show_results)
-            for show in shows[:limit]
-        ]
+        attrs["shows"] = [self.payload(show, now) for show in shows[:limit]]
         # Preserve the next episode of each series even when the main list is capped.
         listed_keys = {show.show_key for show in shows[:limit]}
         next_by_show = {}
         for show in shows[limit:]:
             if (key := show.show_key) and key not in listed_keys and key not in next_by_show:
-                next_by_show[key] = show_payload(
-                    show, tz=self.tz, now=now, show_results=self.coordinator.show_results
-                )
+                next_by_show[key] = self.payload(show, now)
         attrs["next_by_show"] = next_by_show
         attrs["listed"] = len(attrs["shows"])
         attrs["total"] = len(shows)
@@ -202,6 +196,7 @@ class WrestlingStatusSensor(WrestlingEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = list(STATUSES)  # noqa: RUF012 - HA attribute convention
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _unrecorded_attributes = frozenset({"sources"})
 
     def __init__(self, coordinator: WrestlingEventsCoordinator) -> None:
         """Init."""
@@ -231,4 +226,7 @@ class WrestlingStatusSensor(WrestlingEntity, SensorEntity):
             promotions=self.coordinator.promotions,
             cached_shows=len(self.coordinator.data.shows),
         )
+        if self.coordinator.sources and self.coordinator.registry.enabled_extra():
+            # Additive (0.6.0): each independent or custom source, no secrets.
+            attrs["sources"] = self.coordinator.sources.status(dt_util.utcnow())
         return attrs

@@ -41,12 +41,15 @@ from .const import (
     CONF_FAR_REFRESH_HOURS,
     CONF_HIDDEN_SERIES,
     CONF_HORIZON_DAYS,
+    CONF_INDEPENDENT_HORIZON_DAYS,
+    CONF_INDEPENDENT_ONLY,
     CONF_KINDS,
     CONF_NEAR_REFRESH_HOURS,
     CONF_PROMOTIONS,
     CONF_SHOW_RESULTS,
     DEFAULT_FAR_REFRESH_HOURS,
     DEFAULT_HORIZON_DAYS,
+    DEFAULT_INDEPENDENT_HORIZON_DAYS,
     DEFAULT_KINDS,
     DEFAULT_NEAR_REFRESH_HOURS,
     DEFAULT_PROMOTIONS,
@@ -68,8 +71,9 @@ from .const import (
     STORAGE_VERSION,
     TICK,
 )
-from .models import Filters, Show, looks_like_results, normalize_event, parse_card
-from .promotions import promotion_by_key
+from .models import Filters, Show, card_has_results, normalize_event, parse_card
+from .registry import PromotionInfo, PromotionRegistry
+from .sources import IndependentSources
 from .viewing import ViewingSchedules
 
 _LOGGER = logging.getLogger(__name__)
@@ -125,6 +129,9 @@ class WrestlingEventsCoordinator(DataUpdateCoordinator[WrestlingData]):
         entry: WrestlingConfigEntry,
         client: SportsDbClient,
         viewing: ViewingSchedules | None = None,
+        *,
+        registry: PromotionRegistry | None = None,
+        sources: IndependentSources | None = None,
     ) -> None:
         """Init the coordinator."""
         super().__init__(
@@ -137,6 +144,8 @@ class WrestlingEventsCoordinator(DataUpdateCoordinator[WrestlingData]):
         )
         self.client = client
         self.viewing = viewing
+        self.registry = registry or PromotionRegistry()
+        self.sources = sources
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}"
         )
@@ -157,10 +166,38 @@ class WrestlingEventsCoordinator(DataUpdateCoordinator[WrestlingData]):
         return {**self.config_entry.data, **self.config_entry.options}
 
     @property
+    def builtin_promotions(self) -> list[str]:
+        """Followed built-in promotion keys, known ones only."""
+        keys = self.options.get(CONF_PROMOTIONS)
+        if not keys and not (
+            self.options.get(CONF_INDEPENDENT_ONLY) or self.registry.enabled_extra()
+        ):
+            # Legacy behavior: an entry always follows something.
+            keys = DEFAULT_PROMOTIONS
+        return [key for key in keys or [] if (info := self.registry.get(key)) and info.is_builtin]
+
+    @property
     def promotions(self) -> list[str]:
-        """Followed promotion keys, known ones only."""
-        keys = self.options.get(CONF_PROMOTIONS) or DEFAULT_PROMOTIONS
-        return [key for key in keys if promotion_by_key(key)]
+        """Every followed promotion key: built-in, then catalog and custom."""
+        return self.builtin_promotions + [info.key for info in self.registry.enabled_extra()]
+
+    @property
+    def sportsdb_promotions(self) -> list[str]:
+        """Followed promotions read day by day from TheSportsDB."""
+        return self.builtin_promotions + [
+            info.key for info in self.registry.enabled_extra() if info.uses_sportsdb
+        ]
+
+    def promotion(self, key: str) -> PromotionInfo | None:
+        """A promotion of this entry by key."""
+        return self.registry.get(key)
+
+    @property
+    def independent_horizon_days(self) -> int:
+        """How many days ahead independent and custom sources are kept."""
+        return int(
+            self.options.get(CONF_INDEPENDENT_HORIZON_DAYS, DEFAULT_INDEPENDENT_HORIZON_DAYS)
+        )
 
     @property
     def show_results(self) -> bool:
@@ -250,7 +287,7 @@ class WrestlingEventsCoordinator(DataUpdateCoordinator[WrestlingData]):
         for offset in range(-1, self.horizon_days + 2):
             day = today + timedelta(days=offset)
             age = self.near_max_age if offset <= NEAR_DAYS else self.far_max_age
-            jobs.extend(DayJob(promotion, day, age) for promotion in self.promotions)
+            jobs.extend(DayJob(promotion, day, age) for promotion in self.sportsdb_promotions)
         return jobs
 
     def _is_due(self, job: DayJob, now: datetime) -> bool:
@@ -275,7 +312,7 @@ class WrestlingEventsCoordinator(DataUpdateCoordinator[WrestlingData]):
         oldest = today - timedelta(days=KEEP_DAYS)
         # Keep the extra upstream day used to cover time-zone boundaries.
         latest = today + timedelta(days=self.horizon_days + 1)
-        followed = set(self.promotions)
+        followed = set(self.sportsdb_promotions)
         self._shows = {
             sid: show
             for sid, show in self._shows.items()
@@ -288,13 +325,19 @@ class WrestlingEventsCoordinator(DataUpdateCoordinator[WrestlingData]):
 
     async def _async_run_job(self, job: DayJob, now: datetime) -> bool:
         """Run one job. Returns True when the shows changed."""
-        promotion = promotion_by_key(job.promotion)
-        assert promotion is not None
+        promotion = self.registry.get(job.promotion)
+        assert promotion is not None and promotion.league_id is not None
         raw = await self.client.async_events_of_day(promotion.league_id, job.day)
         answered = [
             show
             for event in raw
-            if (show := normalize_event(event, include_results=self.show_results))
+            if (
+                show := normalize_event(
+                    event,
+                    include_results=self.show_results,
+                    promotion_for_league=self.registry.by_league,
+                )
+            )
             and show.promotion == job.promotion
             and show.date == job.day
         ]
@@ -339,8 +382,8 @@ class WrestlingEventsCoordinator(DataUpdateCoordinator[WrestlingData]):
             or show.local_date < dt_util.as_local(now).date()
             or (show.start and show.start <= now)
             or not self.filters.accepts(show)
-            or looks_like_results(previous.card)
-            or looks_like_results(show.card)
+            or card_has_results(previous)
+            or card_has_results(show)
         ):
             return
         before = {match.text.casefold(): match.text for match in parse_card(previous.card).matches}
@@ -431,7 +474,9 @@ class WrestlingEventsCoordinator(DataUpdateCoordinator[WrestlingData]):
         """Update secondary listings without delaying the main schedule."""
         assert self.viewing is not None
         while True:
-            await self.viewing.async_refresh(self.promotions, dt_util.utcnow(), self.horizon_days)
+            await self.viewing.async_refresh(
+                self.builtin_promotions, dt_util.utcnow(), self.horizon_days
+            )
             self._publish()
             await asyncio.sleep(3 * 60 * 60)
 
@@ -445,6 +490,8 @@ class WrestlingEventsCoordinator(DataUpdateCoordinator[WrestlingData]):
                 self._coverage.pop(job.key, None)
         self._failed_at.clear()
         self._wake.set()
+        if self.sources:
+            self.sources.async_request_refresh()
 
     # --- snapshot ----------------------------------------------------------
 
@@ -470,9 +517,28 @@ class WrestlingEventsCoordinator(DataUpdateCoordinator[WrestlingData]):
         return status
 
     def is_stale(self, now: datetime) -> bool:
-        """Whether the data has not been refreshed for a long time."""
+        """Whether TheSportsDB data has not been refreshed for a long time.
+
+        False when no promotion is read from TheSportsDB (custom-only setup):
+        the freshness of other sources is reported per source.
+        """
+        if not self.sportsdb_promotions:
+            return False
         last = self.status.last_success
         return last is None or now - last > STALE_AFTER
+
+    def scope_freshness(self, scope: str, now: datetime) -> tuple[datetime | None, bool]:
+        """(last success, stale) of a scope's data source."""
+        info = self.registry.get(scope)
+        if info is None or info.uses_sportsdb or not self.sources:
+            return self.status.last_success, self.is_stale(now)
+        return self.sources.last_success(info), self.sources.is_stale(info, now)
+
+    def show_freshness(self, show: Show, now: datetime) -> tuple[datetime | None, bool]:
+        """(last success, stale) of the source a show comes from."""
+        if show.is_sportsdb:
+            return self.status.last_success, self.is_stale(now)
+        return self.scope_freshness(show.promotion, now)
 
     @callback
     def _publish(self) -> None:
@@ -480,9 +546,21 @@ class WrestlingEventsCoordinator(DataUpdateCoordinator[WrestlingData]):
         shows = self._shows.values()
         if self.viewing:
             shows = self.viewing.enrich_shows(shows, now)
+        # Independent shows are never enriched by the TheSportsDB-based viewing data.
+        independent = tuple(self.sources.shows()) if self.sources else ()
         self.async_set_updated_data(
-            WrestlingData(shows=tuple(shows), status=self._compute_status(now))
+            WrestlingData(shows=(*shows, *independent), status=self._compute_status(now))
         )
+
+    @callback
+    def async_publish(self) -> None:
+        """Publish the current shows (after an independent source changed)."""
+        self._publish()
+
+    @callback
+    def notify_card_change(self, previous: Show, show: Show, now: datetime) -> None:
+        """Card change of an independent show (same rules as TheSportsDB's)."""
+        self._notify_card_change(previous, show, now)
 
     @callback
     def async_tick(self) -> None:

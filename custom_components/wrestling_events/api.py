@@ -116,6 +116,16 @@ class SportsDbClient:
             "eventsday.php", {"d": day.isoformat(), "l": str(league_id)}
         )
 
+    async def async_lookup_league(self, league_id: str) -> dict[str, Any] | None:
+        """A league by id (``lookupleague.php``, free key), or None if unknown.
+
+        Used only to check a custom promotion's league id before saving it.
+        """
+        leagues = await self._async_request("lookupleague.php", {"id": str(league_id)}, "leagues")
+        return next(
+            (league for league in leagues if str(league.get("idLeague")) == str(league_id)), None
+        )
+
     async def async_tv_listings(self, event_id: str) -> list[dict[str, Any]]:
         """Return event-specific channels using the same shared request budget."""
         return await self._async_request("lookuptv.php", {"id": event_id}, "tvevent")

@@ -1,4 +1,8 @@
-"""Config flow of Wrestling Tracker: UI setup, options, reauth, reconfigure."""
+"""Config flow of Wrestling Tracker: UI setup, options, reauth, reconfigure.
+
+Catalog and custom promotions are config subentries (promotion_flow.py):
+Settings → Devices & services → Wrestling Tracker → Add promotion.
+"""
 
 from __future__ import annotations
 
@@ -7,9 +11,11 @@ import logging
 from typing import Any
 
 from homeassistant.config_entries import (
+    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
-    OptionsFlowWithReload,
+    ConfigSubentryFlow,
+    OptionsFlow,
 )
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -41,6 +47,8 @@ from .const import (
     CONF_FAR_REFRESH_HOURS,
     CONF_HIDDEN_SERIES,
     CONF_HORIZON_DAYS,
+    CONF_INDEPENDENT_HORIZON_DAYS,
+    CONF_INDEPENDENT_ONLY,
     CONF_KINDS,
     CONF_MAX_LISTED,
     CONF_NEAR_REFRESH_HOURS,
@@ -51,6 +59,7 @@ from .const import (
     CONFIG_ENTRY_MINOR_VERSION,
     DEFAULT_FAR_REFRESH_HOURS,
     DEFAULT_HORIZON_DAYS,
+    DEFAULT_INDEPENDENT_HORIZON_DAYS,
     DEFAULT_KINDS,
     DEFAULT_MAX_LISTED,
     DEFAULT_NEAR_REFRESH_HOURS,
@@ -59,12 +68,15 @@ from .const import (
     FREE_MIN_REQUEST_INTERVAL,
     HORIZON_CHOICES_FREE,
     HORIZON_CHOICES_PREMIUM,
+    INDEPENDENT_HORIZON_CHOICES,
     KINDS,
     MIN_FAR_REFRESH_HOURS,
     MIN_NEAR_REFRESH_HOURS,
     NAME,
     PREMIUM_MIN_REQUEST_INTERVAL,
+    SUBENTRY_PROMOTION,
 )
+from .promotion_flow import PromotionSubentryFlow
 from .promotions import PROMOTIONS, promotion_by_key
 
 _LOGGER = logging.getLogger(__name__)
@@ -99,6 +111,13 @@ _VIEWING_COUNTRY_SELECTOR = SelectSelector(
     )
 )
 _KEY_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+_INDEPENDENT_HORIZON_SELECTOR = SelectSelector(
+    SelectSelectorConfig(
+        options=[str(days) for days in INDEPENDENT_HORIZON_CHOICES],
+        mode=SelectSelectorMode.DROPDOWN,
+        translation_key="independent_horizon",
+    )
+)
 
 
 def _horizon_selector(premium: bool) -> SelectSelector:
@@ -115,9 +134,15 @@ def _horizon_selector(premium: bool) -> SelectSelector:
 async def _async_validate(hass, api_key: str | None, promotions: list[str]) -> str | None:
     """One real request; returns an error key or None."""
     client = SportsDbClient(async_get_clientsession(hass), api_key or None)
-    promotion = promotion_by_key(promotions[0]) if promotions else None
+    builtin = [key for key in promotions if promotion_by_key(key)]
+    promotion = promotion_by_key(builtin[0]) if builtin else None
     if promotion is None:
-        return "no_promotions"
+        if not api_key:
+            # Nothing is read from TheSportsDB and no key to check: no request.
+            return None
+        # A premium key with only custom promotions: check it on WWE's league.
+        promotion = promotion_by_key(DEFAULT_PROMOTIONS[0])
+        assert promotion is not None
     try:
         await client.async_events_of_day(promotion.league_id, dt_util.now().date())
     except SportsDbAuthError:
@@ -143,7 +168,22 @@ class WrestlingEventsConfigFlow(ConfigFlow, domain=DOMAIN):
             api_key = (user_input.get(CONF_API_KEY) or "").strip()
             promotions = user_input.get(CONF_PROMOTIONS) or []
             horizon = int(user_input.get(CONF_HORIZON_DAYS, DEFAULT_HORIZON_DAYS))
-            if not promotions:
+            independent_only = bool(user_input.get(CONF_INDEPENDENT_ONLY))
+            if independent_only and not api_key:
+                # No built-in promotion and no key: no TheSportsDB request at all.
+                return self.async_create_entry(
+                    title=NAME,
+                    data={CONF_API_KEY: ""},
+                    options={
+                        CONF_PROMOTIONS: [],
+                        CONF_INDEPENDENT_ONLY: True,
+                        CONF_KINDS: user_input.get(CONF_KINDS) or DEFAULT_KINDS,
+                        CONF_HORIZON_DAYS: min(horizon, max(HORIZON_CHOICES_FREE)),
+                        CONF_SHOW_RESULTS: False,
+                        CONF_VIEWING_COUNTRY: user_input.get(CONF_VIEWING_COUNTRY, "off"),
+                    },
+                )
+            if not promotions and not independent_only:
                 errors[CONF_PROMOTIONS] = "no_promotions"
             elif not user_input.get(CONF_KINDS):
                 errors[CONF_KINDS] = "no_kinds"
@@ -172,6 +212,7 @@ class WrestlingEventsConfigFlow(ConfigFlow, domain=DOMAIN):
                 ): _horizon_selector(True),
                 vol.Optional(CONF_VIEWING_COUNTRY, default="off"): _VIEWING_COUNTRY_SELECTOR,
                 vol.Optional(CONF_API_KEY): _KEY_SELECTOR,
+                vol.Optional(CONF_INDEPENDENT_ONLY, default=False): BooleanSelector(),
             }
         )
         return self.async_show_form(
@@ -217,8 +258,16 @@ class WrestlingEventsConfigFlow(ConfigFlow, domain=DOMAIN):
                     HORIZON_CHOICES_FREE
                 ):
                     options[CONF_HORIZON_DAYS] = max(HORIZON_CHOICES_FREE)
-                return self.async_update_reload_and_abort(
+                # The entry's update listener reloads it.
+                changed = self.hass.config_entries.async_update_entry(
                     entry, data={CONF_API_KEY: api_key}, options=options
+                )
+                if not changed:
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return self.async_abort(
+                    reason="reauth_successful"
+                    if step_id == "reauth_confirm"
+                    else "reconfigure_successful"
                 )
         return self.async_show_form(
             step_id=step_id,
@@ -232,9 +281,18 @@ class WrestlingEventsConfigFlow(ConfigFlow, domain=DOMAIN):
         """Options."""
         return WrestlingEventsOptionsFlow()
 
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """Catalog and custom promotions."""
+        return {SUBENTRY_PROMOTION: PromotionSubentryFlow}
 
-class WrestlingEventsOptionsFlow(OptionsFlowWithReload):
-    """What to follow and how often to read it. Saving reloads the entry."""
+
+class WrestlingEventsOptionsFlow(OptionsFlow):
+    """What to follow and how often to read it. Saving reloads the entry
+    (through the entry's update listener, which also covers subentries)."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """The options form."""
@@ -244,7 +302,10 @@ class WrestlingEventsOptionsFlow(OptionsFlowWithReload):
         current = {**self.config_entry.options}
         if user_input is not None:
             horizon = int(user_input[CONF_HORIZON_DAYS])
-            if not user_input.get(CONF_PROMOTIONS):
+            custom = bool(self.config_entry.subentries) or bool(
+                self.config_entry.options.get(CONF_INDEPENDENT_ONLY)
+            )
+            if not user_input.get(CONF_PROMOTIONS) and not custom:
                 errors[CONF_PROMOTIONS] = "no_promotions"
             elif not user_input.get(CONF_KINDS):
                 errors[CONF_KINDS] = "no_kinds"
@@ -252,7 +313,12 @@ class WrestlingEventsOptionsFlow(OptionsFlowWithReload):
                 errors[CONF_HORIZON_DAYS] = "horizon_needs_premium"
             else:
                 data = dict(user_input)
+                data.setdefault(CONF_PROMOTIONS, [])
                 data[CONF_HORIZON_DAYS] = horizon
+                if CONF_INDEPENDENT_HORIZON_DAYS in data:
+                    data[CONF_INDEPENDENT_HORIZON_DAYS] = int(data[CONF_INDEPENDENT_HORIZON_DAYS])
+                if self.config_entry.options.get(CONF_INDEPENDENT_ONLY):
+                    data[CONF_INDEPENDENT_ONLY] = True
                 data[CONF_HIDDEN_SERIES] = [
                     s.strip() for s in user_input.get(CONF_HIDDEN_SERIES) or [] if s.strip()
                 ]
@@ -271,9 +337,10 @@ class WrestlingEventsOptionsFlow(OptionsFlowWithReload):
 
         schema = vol.Schema(
             {
-                vol.Required(CONF_PROMOTIONS): _PROMOTION_SELECTOR,
+                vol.Optional(CONF_PROMOTIONS): _PROMOTION_SELECTOR,
                 vol.Required(CONF_KINDS): _KIND_SELECTOR,
                 vol.Required(CONF_HORIZON_DAYS): _horizon_selector(premium),
+                vol.Optional(CONF_INDEPENDENT_HORIZON_DAYS): _INDEPENDENT_HORIZON_SELECTOR,
                 vol.Required(CONF_SHOW_RESULTS): BooleanSelector(),
                 vol.Optional(CONF_VIEWING_COUNTRY): _VIEWING_COUNTRY_SELECTOR,
                 vol.Optional(CONF_ARENA_LISTINGS): BooleanSelector(),
@@ -311,9 +378,15 @@ class WrestlingEventsOptionsFlow(OptionsFlowWithReload):
             }
         )
         suggested = {
-            CONF_PROMOTIONS: current.get(CONF_PROMOTIONS, DEFAULT_PROMOTIONS),
+            CONF_PROMOTIONS: current.get(
+                CONF_PROMOTIONS,
+                [] if current.get(CONF_INDEPENDENT_ONLY) else DEFAULT_PROMOTIONS,
+            ),
             CONF_KINDS: current.get(CONF_KINDS, DEFAULT_KINDS),
             CONF_HORIZON_DAYS: str(current.get(CONF_HORIZON_DAYS, DEFAULT_HORIZON_DAYS)),
+            CONF_INDEPENDENT_HORIZON_DAYS: str(
+                current.get(CONF_INDEPENDENT_HORIZON_DAYS, DEFAULT_INDEPENDENT_HORIZON_DAYS)
+            ),
             CONF_SHOW_RESULTS: current.get(CONF_SHOW_RESULTS, False),
             CONF_VIEWING_COUNTRY: current.get(CONF_VIEWING_COUNTRY, "off"),
             CONF_ARENA_LISTINGS: current.get(CONF_ARENA_LISTINGS, False),

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased (planned 0.6.0)
+
+- Follow independent and custom promotions alongside the built-in ones. Add them from a community catalog or enter any promotion. Each gets the usual calendar and sensors.
+- The bundled catalog lists six Ottawa–Gatineau promotions: C*4 Wrestling, Acclaim Pro Wrestling, Mystery Wrestling, Remix Wrestling, Premier Canadian Wrestling and Gatineau Pro Wrestling. None publishes a verified feed, so they start as manually maintained.
+- Enter events yourself, or read them from a public ICS link, a Wrestling Tracker JSON event feed, another Home Assistant calendar or an unlisted TheSportsDB league. Previews run before anything is saved.
+- Venue time zones, doors, confirmed end times and event status for independent shows. Daylight-saving gaps and overlaps are never guessed.
+- Set up Wrestling Tracker without TheSportsDB to follow only independent promotions.
+- Bounded, private-network-safe feed reading, per-source status on the Data status sensor, and cached data that survives source failures.
+- Spoiler protection also recognizes French result wording.
+- The dashboard card shows bell times, venue times, doors and event pages for independent shows, and names every data source in its footer.
+- New guide for promotions and fans, [Put your shows in Wrestling Tracker](docs/PUBLISH_YOUR_EVENTS.md), and a GitHub form to request a catalog entry.
+- Existing setups keep their entities, automations, dashboard appearance and TheSportsDB requests unchanged.
+
 ## 0.5.2
 
 - Point documentation, issue tracker and HACS links at the renamed `power-geek-tech/ha-wrestling-tracker` repository. Old links redirect.

@@ -13,8 +13,13 @@ Setup asks for:
 | Days ahead     | 30      | 7, 14, 21 or 30 with the free key; 60 or 90 with a premium key |
 | Viewing country | off    | U.S., Canada, U.K. or Australia for regional TV and streaming listings |
 | API key        | empty   | Optional TheSportsDB premium key |
+| Only independent or custom promotions | off | Leave **Promotions** empty and tick this to follow only your local promotions. Setup then makes no request to TheSportsDB. |
 
-Setup makes one real request to check the connection and the key.
+Setup makes one real request to check the connection and the key, unless you follow no
+built-in promotion and give no key.
+
+To follow local, independent or any other promotions, use **Add promotion** on the integration
+page. See [Independent and custom promotions](INDEPENDENT_PROMOTIONS.md).
 
 **Options** (Settings → Devices & services → Wrestling Tracker → Configure):
 
@@ -28,6 +33,7 @@ Setup makes one real request to check the connection and the key.
 | Refresh later days every | 24 h    | The rest of the window (minimum 6 h) |
 | Seconds between requests | 7 (free) / 1 (premium) | Can't go lower than that |
 | Shows listed             | 10      | How many shows the `upcoming_shows` sensors list |
+| Days ahead for independent and custom promotions | 90 | 30 to 365 days. Applies to feeds, calendars and manual events only, never to TheSportsDB |
 
 **Reconfigure** (same page, ⋮ menu) changes the API key. If TheSportsDB refuses a premium key
 later, Home Assistant asks you for a new key. Leave the field empty to go back to the free key.
@@ -136,6 +142,7 @@ There are **no live results or match tracking**: TheSportsDB has no live data fo
   Night's Main Event…) have no current freely licensed logo there, and keep the promotion logo.
   The Raw, SmackDown and NXT thumbnails ship with the integration. The other show
   logos load from `commons.wikimedia.org`. The catalog is in `show_logos.py`.
+- Independent and custom promotions have [their own limitations](INDEPENDENT_PROMOTIONS.md#limitations).
 - English only for now.
 
 ## Troubleshooting

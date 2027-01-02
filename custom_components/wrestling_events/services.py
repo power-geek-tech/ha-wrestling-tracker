@@ -29,7 +29,6 @@ from .const import (
 from .coordinator import WrestlingEventsCoordinator
 from .models import Filters, show_payload, upcoming
 from .profiles import WrestlerProfiles
-from .promotions import BY_KEY
 
 ATTR_PROMOTIONS = "promotions"
 ATTR_KINDS = "kinds"
@@ -40,7 +39,11 @@ ATTR_ALL_DAYS = "all_days"
 
 GET_SHOWS_SCHEMA = vol.Schema(
     {
-        vol.Optional(ATTR_PROMOTIONS): vol.All(cv.ensure_list, [vol.In(list(BY_KEY))]),
+        # Keys are checked against the followed promotions (built-in, catalog
+        # and custom) when the action runs.
+        vol.Optional(ATTR_PROMOTIONS): vol.All(
+            cv.ensure_list, [vol.All(cv.string, vol.Match(r"^[a-z][a-z0-9_]{1,63}$"))]
+        ),
         vol.Optional(ATTR_KINDS): vol.All(cv.ensure_list, [vol.In(list(KINDS))]),
         vol.Optional(ATTR_DAYS): vol.All(vol.Coerce(int), vol.Range(min=0, max=366)),
         vol.Optional(ATTR_LIMIT, default=20): vol.All(vol.Coerce(int), vol.Range(min=1, max=200)),
@@ -103,6 +106,8 @@ def async_setup_services(hass: HomeAssistant) -> None:
                     now=now,
                     show_results=coordinator.show_results,
                     include_card=call.data[ATTR_INCLUDE_CARD],
+                    promotion=coordinator.promotion(show.promotion),
+                    source_status=coordinator.show_freshness(show, now),
                 )
                 for show in shows[: call.data[ATTR_LIMIT]]
             ],
