@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (planned 0.6.0)
+## 0.6.0
 
 - Follow independent and custom promotions alongside the built-in ones. Add them from a community catalog or enter any promotion. Each gets the usual calendar and sensors.
 - The bundled catalog lists six Ottawa–Gatineau promotions: C*4 Wrestling, Acclaim Pro Wrestling, Mystery Wrestling, Remix Wrestling, Premier Canadian Wrestling and Gatineau Pro Wrestling. None publishes a verified feed, so they start as manually maintained.
