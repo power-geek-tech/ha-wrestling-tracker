@@ -73,8 +73,24 @@ Do not match entity IDs: users can rename them. Instead:
 | `promotion_logo`          | URL/null        | default company badge, independent of upcoming shows |
 | `spoiler_protection`      | bool            | `true` unless the user turned results on            |
 | `data_stale`              | bool            | no successful read for more than 2 days             |
-| `last_success`            | ISO string/null | last successful request to TheSportsDB              |
+| `last_success`            | ISO string/null | last successful request to TheSportsDB (for a feed-based promotion: its last successful read) |
 | `attribution`             | string          | data source credit, show it near the data           |
+
+Since 0.6.0, the sensors of a **catalog or custom promotion** (see
+[Independent promotions](INDEPENDENT_PROMOTIONS.md)) also have:
+
+| attribute          | type        | meaning |
+| ------------------ | ----------- | ------- |
+| `promotion_origin` | string      | `catalog` or `custom` |
+| `source_type`      | string      | `manual`, `ics`, `json`, `calendar` or `thesportsdb` |
+| `source_url`       | string/null | the feed's host only (`https://host/…`); the full link is never exposed |
+
+Their `scope` and `promotion` are the promotion's permanent key, such as `c4_ca` or
+`ottawa_indie_3fa2`. Built-in promotions and the `all` scope are unchanged. The
+`data_status` sensor gains a `sources` attribute, one row per catalog or custom promotion
+(`promotion`, `source_type`, `state`, `stale`, `manual_events`, `last_success`,
+`last_attempt`, `last_error`, `retry_until`, `cached_events`, `skipped`, `problems`,
+`source`). Its own state still describes TheSportsDB only.
 
 ## The show object
 
@@ -83,7 +99,7 @@ never an empty string and never a guess.
 
 | key                   | type            | notes |
 | --------------------- | --------------- | ----- |
-| `id`                  | string          | TheSportsDB event id. Stable; use it as a key. |
+| `id`                  | string          | TheSportsDB event id. Stable; use it as a key. Independent shows use a prefixed id, also stable: `manual:<promotion>:<uuid>`, `json:<promotion>:<feed_id>:<event id>`, `ics:<promotion>:<hash>`, `calendar:<promotion>:<hash>` |
 | `promotion`           | string          | our key, e.g. `wwe` |
 | `promotion_name`      | string          | e.g. `WWE` |
 | `name`                | string          | as TheSportsDB writes it, e.g. `RAW #1753` |
@@ -117,7 +133,7 @@ never an empty string and never a guess.
 | `show_logo`           | URL/null        | the logo of the show itself (Raw, SmackDown, NXT…), from Wikimedia Commons; `null` when the show has none (use `promotion_logo`). Added in 0.3.0. |
 | `show_logo_local`     | path/null       | same-origin Home Assistant path for a bundled logo, when available |
 | `show_logo_credit`    | object/null     | `{title, author, license, license_url, source}` for `show_logo`; show the author and license where the logo is credited (some are CC BY-SA) |
-| `url`                 | URL             | the show's page on TheSportsDB |
+| `url`                 | URL/null        | the show's page on TheSportsDB. For an independent show, its event page, or `null` when there is none |
 | `postponed`           | bool            | |
 | `card_available`      | bool            | a card is announced and shown |
 | `card_hidden_spoiler` | bool            | a card exists but looks like it contains results, so it is hidden |
@@ -126,6 +142,26 @@ never an empty string and never a guess.
 | `matches`             | list            | `{title, participants, text}` per "A vs. B" line; `title` may be `null` |
 | `match_count`         | int             | `len(matches)` |
 | `notes`               | list of strings | card blocks with no "vs." (promo text, segments) |
+
+Added in 0.6.0, for every show:
+
+| key | type | notes |
+| --- | ---- | ----- |
+| `source_provider` | string | `thesportsdb`, `manual`, `json_feed`, `ics_feed` or `ha_calendar`. Treat unknown values as a custom source. |
+| `source_url` | URL/null | public page of the event: the TheSportsDB page for TheSportsDB shows |
+| `source_last_success` | ISO/null | last successful read of the show's feed or calendar; `null` for TheSportsDB and manual shows |
+| `source_stale` | bool | the show's feed or calendar has not been read successfully for 2 days |
+| `venue_timezone` | string/null | IANA zone of the venue, when known (independent shows) |
+| `start_venue_local` | ISO/null | `start` in the venue's time zone |
+| `doors_time`, `doors_time_local` | ISO/null | doors, when published (independent shows) |
+| `end_confirmed` | bool | the end time was published. `end_estimated` then holds it instead of an estimate |
+| `event_status` | string/null | for independent shows: `scheduled`, `postponed`, `cancelled` or `rescheduled` |
+
+Independent shows never have TheSportsDB artwork (`image`, `thumb`, `poster`,
+`promotion_logo` are `null`), show logos or viewing guides. `broadcast_start` is only set when
+their feed publishes it with a source. Spoiler protection covers them the same way, including
+French result wording. Calendar event UIDs are `<id>@thesportsdb.com` for TheSportsDB shows
+and `<id>@wrestling-tracker` for the others.
 
 Only when the user turned **Show results** on, three more keys appear:
 `status` (TheSportsDB status, e.g. `FT`), `result` (results text) and `video`

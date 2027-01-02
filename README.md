@@ -24,12 +24,14 @@ Home Assistant 2026.10 or newer · No API key required · [Installation guide](d
 - **Check the card with spoiler protection.** The dashboard hides result fields and match descriptions that look like results.
 - **Get a heads-up before bell time.** Use each promotion’s calendar and Home Assistant sensors to send yourself a reminder or turn on the TV before a show starts.
 - **Find out where to watch or go in person.** Enable optional viewing and arena listings for broadcast details, venue times, and ticket links when available.
+- **Follow your local promotion.** Add independent promotions from the community catalog or any promotion of your own. Enter events yourself, or read them from a public calendar link, an event feed or another Home Assistant calendar.
 
 ## Make it yours
 
 - [Dashboard card](docs/DASHBOARD.md) — add the card, filter shows, or display show logos.
 - [Calendars and automations](docs/AUTOMATIONS.md) — set up reminders, TV routines, and match-card alerts.
 - [Settings and troubleshooting](docs/USAGE.md) — choose your promotions, set regional viewing options, or check missing listings.
+- [Independent and custom promotions](docs/INDEPENDENT_PROMOTIONS.md) — follow local shows, enter events, or connect a calendar or feed.
 - [Changelog](CHANGELOG.md) · [Technical reference](docs/DATA_CONTRACT.md) · [Credits and license](docs/PROJECT.md)
 
-Wrestling Tracker is an independent community project. Schedules and match cards come from [TheSportsDB](https://www.thesportsdb.com).
+Wrestling Tracker is an independent community project. Schedules and match cards for the built-in promotions come from [TheSportsDB](https://www.thesportsdb.com). Independent and custom promotions use the sources you choose.

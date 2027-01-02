@@ -37,6 +37,18 @@ const STATUS_MESSAGES = {
   invalid_key: "TheSportsDB rejected the API key. Open the Wrestling Tracker integration to reconnect.",
 };
 const SAFE_IMAGE = /^https:\/\/(r2|www)\.thesportsdb\.com\/images\/media\/[A-Za-z0-9_/.\-]+$/;
+// Independent and custom sources (0.6.0). TheSportsDB shows have no source_provider
+// before 0.6.0 and "thesportsdb" since; both render exactly as before.
+const PROVIDER_LABELS = {
+  thesportsdb: "TheSportsDB", manual: "Entered manually", json_feed: "Event feed",
+  ics_feed: "Calendar feed", ha_calendar: "Home Assistant calendar",
+};
+const isIndependent = (show) => Boolean(show?.source_provider) && show.source_provider !== "thesportsdb";
+const onHold = (show) =>
+  Boolean(show.postponed) || ["cancelled", "postponed"].includes(show.venue_status) ||
+  ["cancelled", "postponed"].includes(show.event_status);
+// Promotions seen in the sensors (scope and name), for the card editor.
+const knownPromotions = new Map();
 
 const esc = (value) =>
   String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -63,13 +75,33 @@ function externalLink(url, label, className = "") {
 
 /** Every upcoming_shows sensor of the integration, found by its attributes. */
 function findSources(hass) {
-  return Object.values(hass?.states || {}).filter(
+  const sources = Object.values(hass?.states || {}).filter(
     (s) =>
       s.entity_id.startsWith("sensor.") &&
       s.state !== "unavailable" &&
       s.attributes?.wrestling_events_schema === SCHEMA &&
       s.attributes?.role === "upcoming_shows",
   );
+  for (const { attributes: a } of sources) {
+    if (a.scope && a.scope !== "all") knownPromotions.set(a.scope, a.promotion_name || a.scope);
+  }
+  return sources;
+}
+
+/** Promotions for the editor: the built-in ones, plus any followed custom ones. */
+export function promotionOptions() {
+  const options = new Map(Object.keys(ACCENTS).map((k) => [k, k.toUpperCase().replace("_", " ")]));
+  for (const [key, name] of knownPromotions) if (!options.has(key)) options.set(key, name);
+  return [...options].map(([value, label]) => ({ value, label }));
+}
+
+/** "Data: TheSportsDB", or every source of the shows on the card. */
+export function attributionText(shows, stale) {
+  const providers = [...new Set(shows.map((s) => s.source_provider || "thesportsdb"))];
+  const labels = providers.length && !(providers.length === 1 && providers[0] === "thesportsdb")
+    ? providers.map((p) => PROVIDER_LABELS[p] || "Custom source").join(" · ")
+    : "TheSportsDB";
+  return `Data: ${labels}${stale ? " · not updated recently" : ""}`;
 }
 
 /** The shows to draw: from the configured sensor, or the combined one. */
@@ -208,6 +240,7 @@ const STYLE = `
   .logo.show { width: 104px; height: 72px; }
   .badge { width: 20px; height: 20px; object-fit: contain; flex: none; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
   .logo.text { display: grid; place-items: center; border-radius: 20px; font-weight: 800; font-size: 18px;
+    overflow: hidden; text-align: center; overflow-wrap: anywhere; box-sizing: border-box; padding: 4px;
     background: color-mix(in srgb, var(--accent) 30%, #1b1d26); border: 1px solid rgba(255,255,255,.12); }
   [hidden] { display: none !important; }
   .thumb { grid-area: 1 / 3; width: 64px; height: 64px; justify-self: end; border-radius: 16px; object-fit: cover; box-shadow: 0 6px 16px rgba(0,0,0,.5); border: 1px solid rgba(255,255,255,.1); }
@@ -292,7 +325,10 @@ function renderViewing(show) {
   const watch = show.watch_provider ? externalLink(show.watch_url, watchLabel) : "";
   const channels = show.broadcast_channels || [];
   const source = show.broadcast_source;
-  const sourceLabel = /^https:\/\/(?:www\.)?tvmaze\.com\//.test(source) ? "TVmaze" : "TheSportsDB";
+  let sourceLabel = /^https:\/\/(?:www\.)?tvmaze\.com\//.test(source) ? "TVmaze" : "TheSportsDB";
+  if (isIndependent(show) && source && !/^https:\/\/(?:www\.)?tvmaze\.com\//.test(source)) {
+    try { sourceLabel = new URL(source).hostname; } catch { sourceLabel = "Source"; }
+  }
   return `
     ${channels.length ? `<div class="schedule-detail">${esc(channels.join(" · "))}</div>` : ""}
     ${show.watch_schedule && !show.broadcast_start ? `<div class="schedule-detail">${esc(show.watch_schedule)}</div>` : ""}
@@ -301,20 +337,39 @@ function renderViewing(show) {
   `;
 }
 
+function venueClock(iso, show, hass) {
+  if (!iso || !show.venue_timezone || show.venue_timezone === zoneOf(hass)) return "";
+  try {
+    const clock = new Intl.DateTimeFormat(languageOf(hass), {
+      hour: "2-digit", minute: "2-digit", timeZone: show.venue_timezone, hour12: hour12(hass),
+    }).format(new Date(iso));
+    return `${clock} · ${show.venue_timezone}`;
+  } catch {
+    return "";
+  }
+}
+
 function renderAttendance(show, hass, open) {
-  const onHold = show.postponed || ["cancelled", "postponed"].includes(show.venue_status);
-  const tickets = onHold ? "" : externalLink(show.ticket_url, "Tickets");
+  const held = onHold(show);
+  const tickets = held ? "" : externalLink(show.ticket_url, "Tickets");
   const place = [show.city, show.country].filter(Boolean).join(", ");
-  const start = !onHold && (show.venue_time || (show.start ? `${timeLabel(show, hass)} · dashboard time zone` : ""));
-  if (!show.venue && !place && !start && !show.venue_status && !tickets && !show.venue_source) return "";
+  const start = !held && (show.venue_time || (show.start ? `${timeLabel(show, hass)} · dashboard time zone` : ""));
+  const independent = isIndependent(show);
+  const venueTime = independent && !held ? venueClock(show.start, show, hass) : "";
+  const doors = independent && !held && show.doors_time
+    ? timeLabel({ start: show.doors_time }, hass) : "";
+  const page = independent ? externalLink(show.source_url, "Event page") : "";
+  if (!show.venue && !place && !start && !show.venue_status && !tickets && !show.venue_source && !doors && !page) return "";
   return `
     <details class="attendance" data-event-id="${esc(show.id)}"${open ? " open" : ""}>
       <summary>Attending in person</summary>
       ${show.venue ? `<div class="venue">${esc(show.venue)}</div>` : ""}
       ${place ? `<div class="city">${esc(place)}</div>` : ""}
       ${start ? `<div class="schedule-detail">Event time · ${esc(start)}</div>` : ""}
+      ${venueTime ? `<div class="schedule-detail">Venue time · ${esc(venueTime)}</div>` : ""}
+      ${doors ? `<div class="schedule-detail">Doors · ${esc(doors)}</div>` : ""}
       ${show.venue_status ? `<div class="schedule-detail">${esc(capitalize(show.venue_status))}</div>` : ""}
-      <div class="schedule-links">${externalLink(show.venue_source, "Organizer listing")}${tickets}</div>
+      <div class="schedule-links">${externalLink(show.venue_source, "Organizer listing")}${page}${tickets}</div>
     </details>
   `;
 }
@@ -336,6 +391,14 @@ export function renderWrestlerProfile(profile) {
 }
 
 function broadcastLabels(show, hass, now) {
+  if (isIndependent(show) && !show.broadcast_start) {
+    // An independent show without a published broadcast: the bell time at the venue.
+    const bell = onHold(show) ? { date: show.date, start: null } : { date: show.date, start: show.start };
+    const day = dayLabel(bell, hass, now);
+    const time = timeLabel(bell, hass);
+    const count = time && Date.parse(bell.start) > now.getTime() ? countdown(bell, hass, now) : "";
+    return { day, time, count, bell: true, label: `${show.promotion_name} ${show.name}, ${day}${time ? ` ${time}` : ""}` };
+  }
   const broadcast = show.postponed
     ? { date: show.date, start: null }
     : { date: ymdOfBroadcast(show, hass), start: show.broadcast_start };
@@ -346,6 +409,15 @@ function broadcastLabels(show, hass, now) {
   return { day, time, count, label: `${show.promotion_name} ${show.name}, ${day}${time ? ` ${time}` : ""}` };
 }
 
+/** Text for the logo square when there is no logo: short names as they are, else initials. */
+export function monogram(name) {
+  const text = String(name || "").trim();
+  if (text.length <= 5 && !/\s/.test(text)) return text;
+  const initials = text.split(/[\s\-–]+/).filter((w) => /^[\p{L}\p{N}]/u.test(w))
+    .map((w) => [...w][0].toUpperCase()).join("");
+  return (initials || [...text].slice(0, 3).join("")).slice(0, 4);
+}
+
 export function renderTile(show, hass, config, now = new Date(), attendanceOpen = false) {
   const accent = /^#[0-9a-f]{6}$/i.test(show.show_accent) ? show.show_accent : ACCENTS[show.promotion] || "#e11d2e";
   const badge = safeImage(show.promotion_logo);
@@ -353,8 +425,12 @@ export function renderTile(show, hass, config, now = new Date(), attendanceOpen 
   const logo = showLogo || badge;
   const art = safeImage(show.image_medium) || safeImage(show.image);
   const thumb = safeImage(show.thumb ? `${show.thumb}/small` : null) || safeImage(show.image);
-  const { day, time, count, label } = broadcastLabels(show, hass, now);
-  const kind = KIND_LABELS[show.kind] || show.kind;
+  const { day, time, count, label, bell } = broadcastLabels(show, hass, now);
+  const independent = isIndependent(show);
+  const kind = independent && show.kind === "special" ? "Event" : KIND_LABELS[show.kind] || show.kind;
+  const status = independent && ["cancelled", "rescheduled"].includes(show.event_status)
+    ? `<span class="chip">${esc(capitalize(show.event_status))}</span>` : "";
+  const tba = independent ? "TIME TBA" : "BROADCAST TBA";
   const link = config.tap_action === "source" && /^https:\/\/www\.thesportsdb\.com\//.test(show.url) ? show.url : null;
   return `
     <article class="tile${link ? " link" : ""}" style="--accent:${accent}" ${link ? `data-url="${esc(link)}" role="link" tabindex="0"` : ""}
@@ -364,11 +440,11 @@ export function renderTile(show, hass, config, now = new Date(), attendanceOpen 
       <div class="top">
         ${logo ? `<img class="logo${showLogo ? " show" : ""}" src="${esc(logo)}" alt="${esc(showLogo ? show.series || show.name : show.promotion_name)}"
           referrerpolicy="no-referrer"${showLogo && badge ? ` data-fallback="${esc(badge)}"` : ""}>` : ""}
-        <div class="logo text${showLogo ? " show" : ""}"${logo ? " hidden" : ""}>${esc(show.promotion_name)}</div>
+        <div class="logo text${showLogo ? " show" : ""}"${logo ? " hidden" : ""} title="${esc(show.promotion_name)}">${esc(ACCENTS[show.promotion] ? show.promotion_name : monogram(show.promotion_name))}</div>
         <div class="when">
           <div class="day">${esc(day)}</div>
-          ${time ? `<div class="time">${esc(time)} <small>broadcast</small></div>`
-            : show.kind !== "tour" && !show.postponed ? `<div class="time tba">BROADCAST TBA</div>` : ""}
+          ${time ? `<div class="time">${esc(time)} <small>${bell ? "bell" : "broadcast"}</small></div>`
+            : show.kind !== "tour" && !onHold(show) ? `<div class="time tba">${tba}</div>` : ""}
         </div>
         ${thumb && art ? `<img class="thumb" src="${esc(thumb)}" alt="">` : ""}
       </div>
@@ -376,14 +452,14 @@ export function renderTile(show, hass, config, now = new Date(), attendanceOpen 
       <div class="sub">
         ${showLogo && badge ? `<img class="badge" src="${esc(badge)}" alt="">` : ""}
         <span>${esc(show.promotion_name)}</span>
-        <span class="chip${show.kind === "special" ? " special" : ""}">${esc(kind)}</span>
-        ${show.postponed ? `<span class="chip">Postponed</span>` : ""}
+        <span class="chip${show.kind === "special" && !independent ? " special" : ""}">${esc(kind)}</span>
+        ${show.postponed ? `<span class="chip">Postponed</span>` : ""}${status}
         ${!show.postponed && ["cancelled", "postponed"].includes(show.venue_status)
           ? `<span class="chip">Venue ${esc(show.venue_status)}</span>` : ""}
       </div>
       <div class="divider"></div>
       ${time ? `<div class="count"${count ? "" : " hidden"}>${esc(count)}</div>` : ""}
-      ${show.postponed ? "" : renderViewing(show)}
+      ${show.postponed || (independent && onHold(show)) ? "" : renderViewing(show)}
       ${renderMatches(show, config)}
       ${renderAttendance(show, hass, attendanceOpen)}
     </article>`;
@@ -401,7 +477,7 @@ class WrestlingEventsCard extends HTMLElement {
         { name: "entity", selector: { entity: { filter: { domain: "sensor", integration: "wrestling_events" } } } },
         {
           name: "promotions",
-          selector: { select: { multiple: true, mode: "dropdown", options: Object.keys(ACCENTS).map((k) => ({ value: k, label: k.toUpperCase().replace("_", " ") })) } },
+          selector: { select: { multiple: true, mode: "dropdown", custom_value: true, options: promotionOptions() } },
         },
         {
           name: "shows",
@@ -607,7 +683,7 @@ class WrestlingEventsCard extends HTMLElement {
     notice.hidden = !shows.length || !message || status === "loading";
     setText(notice, notice.hidden ? "" : message);
     const stale = sources.some((s) => s.attributes.data_stale);
-    setText(this._schedule.querySelector(".footer"), stale ? "Data: TheSportsDB · not updated recently" : "Data: TheSportsDB");
+    setText(this._schedule.querySelector(".footer"), attributionText(shows, stale));
   }
 }
 

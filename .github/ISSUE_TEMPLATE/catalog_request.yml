@@ -1,0 +1,80 @@
+name: Add a promotion to the catalog
+description: Ask for a wrestling promotion to be offered by name when adding a promotion in Wrestling Tracker.
+title: "Catalog: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Anyone can already follow any promotion as a **custom promotion**. A catalog entry only
+        saves typing: fans pick the promotion by name. It holds identity details only: no events,
+        results, logos or artwork. See [Contributing to the catalog](https://github.com/power-geek-tech/ha-wrestling-tracker/blob/main/docs/CONTRIBUTING_CATALOG.md).
+
+        Everything in this form is public. Don't include private contact details.
+  - type: input
+    id: name
+    attributes:
+      label: Promotion name
+      description: The name fans use.
+      placeholder: Example Pro Wrestling
+    validations:
+      required: true
+  - type: input
+    id: aliases
+    attributes:
+      label: Other names or abbreviation
+      description: Former names, the full name, a short form (optional).
+      placeholder: EPW, Example Pro
+  - type: input
+    id: region
+    attributes:
+      label: Where it runs shows
+      description: City and province/state/region, and country.
+      placeholder: Ottawa, Ontario, Canada
+    validations:
+      required: true
+  - type: input
+    id: timezone
+    attributes:
+      label: Time zone of most shows
+      description: Optional. An IANA name, if you know it.
+      placeholder: America/Toronto
+  - type: input
+    id: website
+    attributes:
+      label: Official website
+      description: Must start with https:// (optional).
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Public pages showing the promotion is active
+      description: |
+        One or more links: its website, an event listing, a news article. Social media
+        profiles are fine as evidence. Wrestling Tracker never reads them for events.
+    validations:
+      required: true
+  - type: input
+    id: calendar
+    attributes:
+      label: Public calendar link (if the promotion publishes one)
+      description: |
+        An https:// ICS link, as described in "Put your shows in Wrestling Tracker". Fans can
+        paste it themselves. Listing it here helps the project check it works.
+  - type: dropdown
+    id: relation
+    attributes:
+      label: Your connection to the promotion
+      options:
+        - I run or work for the promotion
+        - I'm a fan
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: The pages above are public, and I checked them recently.
+          required: true
+        - label: I haven't included results, private contact details or copyrighted artwork.
+          required: true

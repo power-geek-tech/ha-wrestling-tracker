@@ -27,6 +27,10 @@ CONF_REQUEST_INTERVAL: Final = "request_interval"
 CONF_MAX_LISTED: Final = "max_listed"
 CONF_VIEWING_COUNTRY: Final = "viewing_country"
 CONF_ARENA_LISTINGS: Final = "arena_listings"
+# Set up without built-in promotions (independent or custom promotions only).
+CONF_INDEPENDENT_ONLY: Final = "independent_only"
+# How far ahead independent and custom sources are kept (not TheSportsDB).
+CONF_INDEPENDENT_HORIZON_DAYS: Final = "independent_horizon_days"
 
 KIND_WEEKLY: Final = "weekly"
 KIND_TOUR: Final = "tour"
@@ -77,6 +81,65 @@ STALE_AFTER: Final = timedelta(days=2)
 DURATION_HOURS: Final = {KIND_WEEKLY: 2, KIND_TOUR: 3, KIND_SPECIAL: 4}
 
 STORAGE_VERSION: Final = 1
+
+# --- Independent and custom promotions (0.6.0) ------------------------------
+
+# Config subentry type of a catalog or custom promotion.
+SUBENTRY_PROMOTION: Final = "promotion"
+
+ORIGIN_BUILTIN: Final = "builtin"
+ORIGIN_CATALOG: Final = "catalog"
+ORIGIN_CUSTOM: Final = "custom"
+
+SOURCE_MANUAL: Final = "manual"
+SOURCE_ICS: Final = "ics"
+SOURCE_JSON: Final = "json"
+SOURCE_CALENDAR: Final = "calendar"
+SOURCE_SPORTSDB: Final = "thesportsdb"
+SOURCE_TYPES: Final = (SOURCE_MANUAL, SOURCE_ICS, SOURCE_JSON, SOURCE_CALENDAR, SOURCE_SPORTSDB)
+# Source types whose events the independent source manager reads.
+REMOTE_SOURCE_TYPES: Final = (SOURCE_ICS, SOURCE_JSON)
+
+INDEPENDENT_HORIZON_CHOICES: Final = (30, 60, 90, 180, 365)
+DEFAULT_INDEPENDENT_HORIZON_DAYS: Final = 90
+
+# Remote feeds (ICS, JSON) are read at most this often; a refresh request
+# cannot go below the debounce, and never ignores a Retry-After.
+REMOTE_MIN_INTERVAL: Final = timedelta(hours=6)
+REMOTE_REFRESH_DEBOUNCE: Final = timedelta(minutes=15)
+REMOTE_RETRY_AFTER_ERROR: Final = timedelta(minutes=30)
+REMOTE_MAX_RETRY_AFTER: Final = timedelta(hours=24)
+# Home Assistant calendars are local: read them more often.
+CALENDAR_INTERVAL: Final = timedelta(minutes=15)
+SOURCES_TICK: Final = timedelta(minutes=1)
+# A remote source whose last success is older than this is flagged stale.
+SOURCE_STALE_AFTER: Final = timedelta(days=2)
+
+# Bounds on untrusted input.
+FEED_MAX_BYTES: Final = 1024 * 1024
+FEED_MAX_EVENTS: Final = 1000
+FEED_TIMEOUT_SECONDS: Final = 20
+FEED_MAX_REDIRECTS: Final = 3
+MAX_MANUAL_EVENTS: Final = 200
+MAX_CUSTOM_PROMOTIONS: Final = 50
+MAX_URL_LENGTH: Final = 2048
+
+# Source providers published in payloads (``source_provider``).
+PROVIDER_SPORTSDB: Final = "thesportsdb"
+PROVIDER_MANUAL: Final = "manual"
+PROVIDER_ICS: Final = "ics_feed"
+PROVIDER_JSON: Final = "json_feed"
+PROVIDER_CALENDAR: Final = "ha_calendar"
+
+SOURCE_STATE_OK: Final = "ok"
+SOURCE_STATE_NO_EVENTS: Final = "no_events"
+SOURCE_STATE_PENDING: Final = "pending"
+SOURCE_STATE_STALE: Final = "stale"
+SOURCE_STATE_RATE_LIMITED: Final = "rate_limited"
+SOURCE_STATE_UNAVAILABLE: Final = "unavailable"
+SOURCE_STATE_INVALID: Final = "invalid_config"
+SOURCE_STATE_INVALID_DATA: Final = "invalid_data"
+SOURCE_STATE_MANUAL: Final = "manual"
 
 SERVICE_GET_SHOWS: Final = "get_shows"
 SERVICE_GET_WRESTLER: Final = "get_wrestler"

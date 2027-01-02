@@ -1,0 +1,122 @@
+{
+  "catalog_version": 1,
+  "updated_at": "2027-01-01",
+  "note": "Community catalog of independent promotions. Entries are opt-in suggestions, reviewed through pull requests. No entry has an automatic event feed: events are entered by the user, or come from a calendar or feed the user adds.",
+  "promotions": [
+    {
+      "key": "c4_ca",
+      "display_name": "C*4 Wrestling",
+      "full_name": "C*4 Wrestling (Capital City Championship Combat)",
+      "abbreviation": "C4",
+      "aliases": ["Capital City Championship Combat", "C4 Championship Wrestling"],
+      "country_code": "CA",
+      "region": "Ottawa, Ontario",
+      "default_timezone": "America/Toronto",
+      "website_url": null,
+      "source_modes": ["manual", "ics", "json", "calendar"],
+      "automated_source": null,
+      "evidence_urls": [
+        "https://www.eventbrite.ca/e/c4-wrestling-presents-no-time-to-die-debut-at-st-brigids-tickets-2006138868359",
+        "https://www.wrestling.promo/c4-ca",
+        "https://independentwrestling.tv/promotions/C4?lang=en"
+      ],
+      "reviewed_on": "2027-01-01",
+      "notes": "Ticketing and aggregator listings exist; no authorized automated feed has been verified."
+    },
+    {
+      "key": "acclaim_ca",
+      "display_name": "Acclaim Pro Wrestling",
+      "full_name": "Acclaim Pro Wrestling",
+      "abbreviation": "APW",
+      "aliases": [],
+      "country_code": "CA",
+      "region": "Ottawa, Ontario",
+      "default_timezone": "America/Toronto",
+      "website_url": "https://www.facebook.com/pages/Acclaim-Pro-Wrestling/106635272707935",
+      "source_modes": ["manual", "ics", "json", "calendar"],
+      "automated_source": null,
+      "evidence_urls": [
+        "https://happeningnext.com/event/acclaim-pro-wrestling-presents-slay-bells-ring-eid3a0e9up2fb",
+        "https://covertottawaguy.com/event/acclaim-pro-wrestling-presents-no-turning-back/"
+      ],
+      "reviewed_on": "2027-01-01",
+      "notes": "Shows are announced on social media; no public calendar or feed has been verified."
+    },
+    {
+      "key": "mystery_wrestling_ca",
+      "display_name": "Mystery Wrestling",
+      "full_name": "Evil Uno's Mystery Wrestling",
+      "abbreviation": "MW",
+      "aliases": ["Evil Uno's Mystery Wrestling"],
+      "country_code": "CA",
+      "region": "Gatineau, Quebec",
+      "default_timezone": "America/Toronto",
+      "website_url": "https://www.mysterywrestling.com/",
+      "source_modes": ["manual", "ics", "json", "calendar"],
+      "automated_source": null,
+      "evidence_urls": [
+        "https://www.mysterywrestling.com/events",
+        "https://www.wrestling.promo/mystery"
+      ],
+      "reviewed_on": "2027-01-01",
+      "notes": "Tours internationally: enter each show in the venue's time zone. Cards are usually not announced in advance."
+    },
+    {
+      "key": "remix_ca",
+      "display_name": "Remix Wrestling",
+      "full_name": "Remix Wrestling",
+      "abbreviation": "RXW",
+      "aliases": ["Remix"],
+      "country_code": "CA",
+      "region": "Orléans, Ontario",
+      "default_timezone": "America/Toronto",
+      "website_url": "https://www.remixwrestling.com/",
+      "source_modes": ["manual", "ics", "json", "calendar"],
+      "automated_source": null,
+      "evidence_urls": [
+        "https://www.remixwrestling.com/",
+        "https://www.eventbrite.ca/e/remix-wrestling-presentsbroadhead-higher-tickets-2002382604272"
+      ],
+      "reviewed_on": "2027-01-01",
+      "notes": "The official site has listed past shows as the next show; check dates before entering them."
+    },
+    {
+      "key": "premier_canadian_ca",
+      "display_name": "Premier Canadian Wrestling",
+      "full_name": "Premier Canadian Wrestling",
+      "abbreviation": "PCW",
+      "aliases": ["Premiere Canadian Wrestling"],
+      "country_code": "CA",
+      "region": "Ottawa–Gatineau",
+      "default_timezone": "America/Toronto",
+      "website_url": "https://www.pcwwrestling.com/",
+      "source_modes": ["manual", "ics", "json", "calendar"],
+      "automated_source": null,
+      "evidence_urls": [
+        "https://tourismevalleedelagatineau.com/repertoire-dactivites/la-lutte-professionnelle-est-de-retour-a-maniwaki/",
+        "https://lepointdevente.com/billets/xtd260328001"
+      ],
+      "reviewed_on": "2027-01-01",
+      "notes": "Website linked from a regional tourism listing; not reviewed directly."
+    },
+    {
+      "key": "gatineau_pro_ca",
+      "display_name": "Gatineau Pro Wrestling",
+      "full_name": "Gatineau Pro Wrestling",
+      "abbreviation": "GPW",
+      "aliases": [],
+      "country_code": "CA",
+      "region": "Gatineau, Quebec",
+      "default_timezone": "America/Toronto",
+      "website_url": "https://www.facebook.com/GatineauProWrestling",
+      "source_modes": ["manual", "ics", "json", "calendar"],
+      "automated_source": null,
+      "evidence_urls": [
+        "https://enfantsoleil.fundkyapp.com/en/la-gpw-lutte-pour-enfant-soleil-2026-2027",
+        "https://matv.ca/emissions/la-lutte-gpw/"
+      ],
+      "reviewed_on": "2027-01-01",
+      "notes": "Published dates often have no bell time: leave the time empty. TV episodes are taped replays, not live shows."
+    }
+  ]
+}

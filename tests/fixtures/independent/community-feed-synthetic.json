@@ -1,0 +1,52 @@
+{
+  "feed_version": 1,
+  "feed_id": "synthetic_fixture",
+  "updated_at": "2027-01-01T00:00:00Z",
+  "events": [
+    {
+      "id": "synthetic-timed-001",
+      "promotion_key": "sample_indie",
+      "name": "Synthetic Showcase (test only)",
+      "venue_date": "2027-01-22",
+      "start": "2027-01-22T19:00:00-05:00",
+      "end": "2027-01-22T22:00:00-05:00",
+      "doors_time": "2027-01-22T18:30:00-05:00",
+      "timezone": "America/Toronto",
+      "status": "scheduled",
+      "kind": "special",
+      "source_url": "https://example.invalid/events/synthetic-timed-001",
+      "venue": "Example Hall",
+      "city": "Example City",
+      "country": "Canada",
+      "announced_matches": [
+        {
+          "title": "Exhibition match",
+          "participants": [
+            "Fictional Wrestler A",
+            "Fictional Wrestler B"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "synthetic-tba-002",
+      "promotion_key": "sample_indie",
+      "name": "Synthetic Date-Only Show (test only)",
+      "venue_date": "2027-02-01",
+      "start": null,
+      "timezone": "America/Toronto",
+      "status": "scheduled",
+      "source_url": null
+    },
+    {
+      "id": "synthetic-cancelled-003",
+      "promotion_key": "sample_indie",
+      "name": "Synthetic Cancelled Show (test only)",
+      "venue_date": "2027-01-24",
+      "start": "2027-01-24T19:00:00-05:00",
+      "timezone": "America/Toronto",
+      "status": "cancelled",
+      "source_url": "https://example.invalid/events/synthetic-cancelled-003"
+    }
+  ]
+}

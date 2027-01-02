@@ -23,10 +23,12 @@ What TheSportsDB actually returns (verified against the live API, 2026-12-20):
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta, tzinfo
 import re
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .const import DURATION_HOURS, KIND_SPECIAL, KIND_TOUR, KIND_WEEKLY
 from .promotions import promotion_by_key, promotion_by_league
@@ -68,6 +70,19 @@ _RESULT_HINT_RE = re.compile(
     r"(?:wins?|won)\s+(?:by|via|(?:the\s+)?(?:match|title|championship))|"
     r"(?:ends?|ended)\s+in\s+(?:a\s+)?(?:draw|no contest))\b"
     r"|\bdef\.(?=\s|$)|\(\d{1,2}:\d{2}\)\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+# Extra result and recap wording checked for independent and custom sources
+# only (French-language promotions, "Winner:" recaps). The legacy heuristic
+# above is unchanged for TheSportsDB shows.
+_RESULT_HINT_EXTRA_RE = re.compile(
+    r"\b(?:d[ée]fait|a\s+d[ée]fait|l['\u2019]emporte|"
+    r"remport(?:e|ent|é|ée)\s+(?:le|la|les|leur|son|sa)?\s*(?:match|combat|titre|ceinture|"
+    r"championnat|victoire)|"
+    r"conserv(?:e|ent|é|ée)\s+(?:son|sa|leur|le|la|les)\s+(?:titre|ceinture|championnat)|"
+    r"victoire\s+(?:de|par|pour|d['\u2019])|"
+    r"par\s+(?:tomb[ée]|soumission|d[ée]compte|disqualification|k\.?o)|"
+    r"gagnant(?:e|s|es)?\s*:|vainqueur|winners?\s*:|results?\s*:|r[ée]sultats?\s*:)",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -183,6 +198,18 @@ def looks_like_results(text: str) -> bool:
     return bool(text) and bool(_RESULT_HINT_RE.search(text))
 
 
+def looks_like_results_any(text: str) -> bool:
+    """The stricter heuristic used for independent and custom sources."""
+    return looks_like_results(text) or (bool(text) and bool(_RESULT_HINT_EXTRA_RE.search(text)))
+
+
+def card_has_results(show: Show) -> bool:
+    """Spoiler check of a show's card, by source (legacy shows unchanged)."""
+    if show.source_provider is None:
+        return looks_like_results(show.card)
+    return looks_like_results_any(show.card)
+
+
 def _image(raw: dict[str, Any], key: str) -> str | None:
     value = _clean(raw.get(key))
     return value if _IMAGE_RE.match(value) else None
@@ -231,10 +258,30 @@ class Show:
     venue_source: str | None = None
     venue_status: str | None = None
     ticket_url: str | None = None
+    # --- independent and custom sources (0.6.0); all None for TheSportsDB ---
+    # Where the show comes from: None is TheSportsDB (the legacy provider).
+    source_provider: str | None = None
+    # Public page of the event at its source (never a private feed URL).
+    source_url: str | None = None
+    # IANA time zone of the venue, when the source gives one.
+    time_zone: str | None = None
+    # Doors open (UTC). Never used as the bell time.
+    doors: datetime | None = None
+    # End time published by the source (UTC), else the estimate is used.
+    explicit_end: datetime | None = None
+    # scheduled, postponed, cancelled or rescheduled, as the source says.
+    event_status: str | None = None
+
+    @property
+    def is_sportsdb(self) -> bool:
+        """Whether the show comes from TheSportsDB (legacy behavior applies)."""
+        return self.source_provider is None
 
     @property
     def logo(self) -> ShowLogo | None:
         """The show's branding, including for unnumbered episodes."""
+        if not self.is_sportsdb:
+            return None
         return logo_for(self.promotion, self.series, self.name)
 
     @property
@@ -254,19 +301,32 @@ class Show:
     @property
     def venue_schedule_on_hold(self) -> bool:
         """Whether the original in-person time should stop driving automations."""
-        return self.postponed or self.venue_status in ("cancelled", "postponed")
+        return (
+            self.postponed
+            or self.venue_status in ("cancelled", "postponed")
+            or self.event_status in ("cancelled", "postponed")
+        )
+
+    @property
+    def end_confirmed(self) -> bool:
+        """Whether the end time was published by the source."""
+        return self.start is not None and self.explicit_end is not None
 
     @property
     def end(self) -> datetime | None:
-        """Estimated end: TheSportsDB has no end time."""
+        """End: the published one, else an estimate (TheSportsDB has none)."""
         if self.start is None:
             return None
+        if self.explicit_end is not None and self.explicit_end > self.start:
+            return self.explicit_end
         return self.start + timedelta(hours=DURATION_HOURS.get(self.kind, 3))
 
     @property
-    def url(self) -> str:
-        """Public page of the show on TheSportsDB."""
-        return f"https://www.thesportsdb.com/event/{self.id}"
+    def url(self) -> str | None:
+        """Public page of the show: TheSportsDB, else the source's (or None)."""
+        if self.is_sportsdb:
+            return f"https://www.thesportsdb.com/event/{self.id}"
+        return self.source_url
 
     @property
     def image(self) -> str | None:
@@ -305,6 +365,8 @@ class Show:
         data = asdict(self)
         data["start"] = self.start.isoformat() if self.start else None
         data["broadcast_start"] = self.broadcast_start.isoformat() if self.broadcast_start else None
+        data["doors"] = self.doors.isoformat() if self.doors else None
+        data["explicit_end"] = self.explicit_end.isoformat() if self.explicit_end else None
         data["date"] = self.date.isoformat()
         data["local_date"] = self.local_date.isoformat()
         return data
@@ -317,11 +379,8 @@ class Show:
             values["start"] = (
                 datetime.fromisoformat(values["start"]) if values.get("start") else None
             )
-            values["broadcast_start"] = (
-                datetime.fromisoformat(values["broadcast_start"])
-                if values.get("broadcast_start")
-                else None
-            )
+            for key in ("broadcast_start", "doors", "explicit_end"):
+                values[key] = datetime.fromisoformat(values[key]) if values.get(key) else None
             values["date"] = date.fromisoformat(values["date"])
             values["local_date"] = date.fromisoformat(values["local_date"])
             known = {f for f in cls.__dataclass_fields__}
@@ -330,16 +389,22 @@ class Show:
             return None
 
 
-def normalize_event(raw: Any, *, include_results: bool = False) -> Show | None:
+def normalize_event(
+    raw: Any,
+    *,
+    include_results: bool = False,
+    promotion_for_league: Callable[[Any], Any] | None = None,
+) -> Show | None:
     """Turn one item of TheSportsDB ``events`` into a Show.
 
     Returns None for an unusable event (no id, no name, no valid date, or not
     one of our promotions). Missing optional fields become None, never a
-    guessed value.
+    guessed value. ``promotion_for_league`` resolves league ids of custom
+    TheSportsDB promotions too (default: the built-in ones).
     """
     if not isinstance(raw, dict):
         return None
-    promotion = promotion_by_league(raw.get("idLeague"))
+    promotion = (promotion_for_league or promotion_by_league)(raw.get("idLeague"))
     event_id = _clean(str(raw.get("idEvent") or ""))
     name = _INVISIBLE_RE.sub("", _clean(raw.get("strEvent")))
     name = re.sub(r"\s+", " ", name).strip()[:MAX_NAME]
@@ -467,14 +532,19 @@ def show_payload(
     now: datetime,
     show_results: bool,
     include_card: bool = True,
+    promotion: Any = None,
+    source_status: tuple[datetime | None, bool] | None = None,
 ) -> dict[str, Any]:
     """The documented, dashboard-friendly view of a show (schema v1).
 
     Missing values are None (JSON null), never empty strings or guesses.
+    ``promotion`` is the runtime promotion (name, badge_url) for promotions
+    that are not built in; ``source_status`` the (last success, stale) of the
+    show's source.
     """
-    promotion = promotion_by_key(show.promotion)
+    promotion = promotion or promotion_by_key(show.promotion)
     logo = show.logo
-    card_contains_results = looks_like_results(show.card)
+    card_contains_results = card_has_results(show)
     hidden = not show_results and card_contains_results
     card_text = None if hidden or not show.card else show.card
     payload: dict[str, Any] = {
@@ -526,6 +596,19 @@ def show_payload(
         "card_available": bool(show.card) and not hidden,
         "card_hidden_spoiler": hidden,
         "card_contains_results": card_contains_results,
+        # --- additive keys (0.6.0) ---
+        "source_provider": show.source_provider or "thesportsdb",
+        "source_url": show.url,
+        "source_last_success": (
+            source_status[0].isoformat() if source_status and source_status[0] else None
+        ),
+        "source_stale": bool(source_status and source_status[1]),
+        "venue_timezone": show.time_zone,
+        "start_venue_local": _in_zone(show.start, show.time_zone),
+        "doors_time": show.doors.isoformat() if show.doors else None,
+        "doors_time_local": show.doors.astimezone(tz).isoformat() if show.doors else None,
+        "end_confirmed": show.end_confirmed,
+        "event_status": show.event_status,
     }
     if include_card:
         card = parse_card(card_text or "")
@@ -540,8 +623,28 @@ def show_payload(
     return payload
 
 
+def _in_zone(instant: datetime | None, zone: str | None) -> str | None:
+    """An instant in an IANA zone, ISO; None when either is unknown."""
+    if instant is None or not zone:
+        return None
+    try:
+        return instant.astimezone(ZoneInfo(zone)).isoformat()
+    except ZoneInfoNotFoundError, ValueError:
+        return None
+
+
+_PROVIDER_SOURCE_TEXT = {
+    "manual": "Entered manually in Wrestling Tracker",
+    "ics_feed": "Calendar feed (ICS)",
+    "json_feed": "Event feed (JSON)",
+    "ha_calendar": "Home Assistant calendar",
+}
+
+
 def calendar_description(show: Show, *, show_results: bool, tz: tzinfo = UTC) -> str:
     """Text of a calendar event: the card (spoiler-safe), the kind, the source."""
+    if not show.is_sportsdb:
+        return _independent_description(show, show_results=show_results, tz=tz)
     lines: list[str] = []
     hidden = not show_results and looks_like_results(show.card)
     if show.card and not hidden:
@@ -582,4 +685,45 @@ def calendar_description(show: Show, *, show_results: bool, tz: tzinfo = UTC) ->
     if show.venue_status:
         lines.append(f"Arena status: {show.venue_status} ({show.venue_source})")
     lines.append(f"Source: {show.url}")
+    return "\n".join(lines)
+
+
+def _independent_description(show: Show, *, show_results: bool, tz: tzinfo) -> str:
+    """Calendar text of an independent or custom show: only what its source says."""
+    lines: list[str] = []
+    hidden = not show_results and card_has_results(show)
+    if show.card and not hidden:
+        lines.append(show.card)
+    elif hidden:
+        lines.append("Card hidden: it appears to contain results (spoiler protection).")
+    else:
+        lines.append("No card announced.")
+    lines.append("")
+    labels = {KIND_WEEKLY: "Weekly TV", KIND_TOUR: "Tour show", KIND_SPECIAL: "Event"}
+    lines.append(f"Type: {labels.get(show.kind, show.kind)}")
+    if show.start is None:
+        lines.append("Start time not announced.")
+    elif not show.end_confirmed:
+        lines.append("End time is an estimate.")
+    if (
+        show.start is not None
+        and show.time_zone
+        and (local := _in_zone(show.start, show.time_zone))
+    ):
+        lines.append(f"Local time at the venue: {local[11:16]} ({show.time_zone})")
+    if show.doors is not None:
+        lines.append(f"Doors: {show.doors.astimezone(tz):%Y-%m-%d %H:%M %Z}")
+    if show.event_status and show.event_status != "scheduled":
+        lines.append(f"Status: {show.event_status.capitalize()}.")
+    if show.broadcast_start:
+        lines.append(
+            f"Broadcast: {show.broadcast_start.astimezone(tz):%Y-%m-%d %H:%M %Z} "
+            f"({show.broadcast_source})"
+        )
+    if show.watch_url:
+        lines.append(f"Watch: {show.watch_url}")
+    if show.ticket_url:
+        lines.append(f"Tickets: {show.ticket_url}")
+    source = _PROVIDER_SOURCE_TEXT.get(show.source_provider or "", "Custom source")
+    lines.append(f"Source: {show.url}" if show.url else f"Source: {source}")
     return "\n".join(lines)
